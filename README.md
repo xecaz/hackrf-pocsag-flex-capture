@@ -35,7 +35,7 @@ Total computational cost is far lower, and each filter's job is easier (less ste
 ### Dependencies
 
 ```bash
-# Debian/Ubuntu
+# Debian/Ubuntu (hackrf package includes hackrf_transfer, hackrf_sweep, hackrf_info)
 sudo apt install hackrf libhackrf-dev sox multimon-ng bc
 
 # Arch
@@ -110,8 +110,14 @@ POCSAG can be transmitted with either polarity. If you see `POCSAG` sync message
 **-d SEC (duration)**
 How long to capture in seconds. The script tells hackrf_transfer how many samples to grab based on the sample rate. Default 0 means run indefinitely until Ctrl+C. Useful for unattended recording.
 
-**-v (verbose)**
-Shows hackrf_transfer's transfer statistics on stderr, fm_demod progress dots, and sets multimon-ng to verbosity level 3 (shows sync detection, bit errors, etc.). Useful for diagnosing why you are not getting decodes.
+**-v / -vv / -vvv (verbosity levels)**
+Controls how much diagnostic output you see. All levels show hackrf_transfer stats and fm_demod progress on stderr. The difference is what multimon-ng reports:
+
+- `-v` -- Decoded messages plus basic multimon-ng diagnostics (verbosity 1). Shows sync detection and decode attempts.
+- `-vv` -- Raw frames (verbosity 2). Shows the raw frame data even when multimon-ng can't fully decode the protocol. Useful for spotting activity that isn't clean enough for a full decode.
+- `-vvv` -- Full packages (verbosity 3). Dumps everything: sync words, headers, raw bit patterns, and complete package data. Maximum detail for protocol debugging.
+
+Without any `-v` flag, only successfully decoded messages are shown.
 
 ### fm_demod
 
@@ -174,6 +180,65 @@ A strong signal will show a clear peak at the expected frequency. The 25 kHz cha
 **sample_rate_hz** -- The sample rate used during capture, in Hz. Determines the total bandwidth displayed (sample_rate / 2 on each side of center). Must match the `-s` value you passed to hackrf_transfer.
 
 **Internals**: Computes a brute-force DFT over 8192-sample segments and averages the results. This is O(N^2) per segment and intentionally simple -- it avoids pulling in an FFT library. Fine for diagnostic use on short captures; do not run it on gigabyte-sized files unless you enjoy waiting.
+
+### pager_scan.sh
+
+Wideband pager frequency scanner. Discovers active pager frequencies by sweeping known bands with `hackrf_sweep`, then dwells on each candidate to attempt decoding.
+
+```
+Usage: pager_scan.sh [OPTIONS]
+
+Options:
+  -s         Sweep only, skip decode phase
+  -d SEC     Dwell time per candidate in decode phase (default: 20)
+  -t DB      Power threshold for candidates, in dB (default: -30)
+  -l GAIN    LNA gain 0-40 dB (default: 32)
+  -g GAIN    VGA gain 0-62 dB (default: 36)
+  -v         Verbose: show all multimon-ng output
+  -vv        Raw frames (multimon-ng -v 2)
+  -vvv       Full packages (multimon-ng -v 3)
+  -h         Show help
+```
+
+#### How it works
+
+**Phase 1 -- Sweep**: Uses `hackrf_sweep` to scan two known pager frequency bands:
+- 148-175 MHz (VHF: P2000, emergency services, misc paging)
+- 440-470 MHz (UHF: commercial/industrial POCSAG)
+
+The sweep identifies frequencies with RF energy above the power threshold, clusters nearby hits (within 50 kHz), and ranks them by signal strength.
+
+**Phase 2 -- Decode**: Dwells on each candidate frequency and runs the full decode pipeline (fm_demod -> sox -> multimon-ng) with all available decoders enabled: POCSAG (512/1200/2400), FLEX, EAS, AFSK, FSK9600, DTMF, and more. Reports decode counts and shows a preview of messages found.
+
+#### Examples
+
+```bash
+# Full scan: sweep + try decoding each candidate
+./pager_scan.sh
+
+# Quick survey -- sweep only, skip decode
+./pager_scan.sh -s
+
+# Longer dwell per frequency, lower threshold for weak signals
+./pager_scan.sh -d 60 -t -40
+
+# Full packages output for protocol analysis
+./pager_scan.sh -vvv
+
+# Combine options: long dwell, raw frames, sensitive threshold
+./pager_scan.sh -d 30 -t -40 -vv
+```
+
+#### Parameter guidance
+
+**-t DB (threshold)**
+Power level in dB above which a frequency is considered a candidate. The default of -30 dB catches strong signals; lower it (e.g., `-t -40`) to pick up weaker transmitters at the cost of more false candidates and longer scan time.
+
+**-d SEC (dwell time)**
+How long to listen on each candidate frequency during the decode phase. Pager traffic is bursty -- a 20-second dwell might miss infrequent transmissions. For thorough scanning, use 60 seconds or more.
+
+**-s (sweep only)**
+Skip the decode phase entirely. Useful for a quick survey of what frequencies have RF energy before committing to the longer decode phase.
 
 ## Common P2000 Frequencies (Netherlands)
 

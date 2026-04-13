@@ -22,6 +22,15 @@ DURATION=0          # 0 = infinite
 INVERT=0
 AMP=0
 VERBOSE=0
+
+# Parse -v, -vv, -vvv before getopts (getopts can't handle combined flags like -vvv)
+for arg in "$@"; do
+    case "$arg" in
+        -vvv) VERBOSE=3 ;;
+        -vv)  [ "$VERBOSE" -lt 3 ] && VERBOSE=2 ;;
+        -v)   [ "$VERBOSE" -lt 2 ] && VERBOSE=1 ;;
+    esac
+done
 LNA_GAIN=32
 VGA_GAIN=36
 SAMPLE_RATE=2000000
@@ -39,6 +48,8 @@ Options:
   -i         Invert signal polarity (try if no decodes)
   -a         Enable RF amplifier (+14dB, auto-reduces gains to avoid clipping)
   -v         Verbose output (show all multimon-ng output + hackrf stats)
+  -vv        Raw frames (multimon-ng -v 2)
+  -vvv       Full packages (multimon-ng -v 3)
   -l GAIN    LNA gain 0-40 dB, 8dB steps (default: 32)
   -g GAIN    VGA gain 0-62 dB, 2dB steps (default: 36)
   -h         Show this help
@@ -61,7 +72,7 @@ while getopts "f:d:l:g:iavh" opt; do
         g) VGA_GAIN="$OPTARG" ;;
         i) INVERT=1 ;;
         a) AMP=1 ;;
-        v) VERBOSE=1 ;;
+        v) ;; # already handled by pre-parse above
         h) usage ;;
         *) usage ;;
     esac
@@ -101,8 +112,8 @@ MULTIMON_CMD="multimon-ng -t raw -a POCSAG512 -a POCSAG1200 -a POCSAG2400 -a FLE
 if [ "$INVERT" -eq 1 ]; then
     MULTIMON_CMD="$MULTIMON_CMD -i"
 fi
-if [ "$VERBOSE" -eq 1 ]; then
-    MULTIMON_CMD="$MULTIMON_CMD -v 3"
+if [ "$VERBOSE" -ge 1 ]; then
+    MULTIMON_CMD="$MULTIMON_CMD -v $VERBOSE"
 fi
 MULTIMON_CMD="$MULTIMON_CMD -"
 
@@ -116,6 +127,7 @@ echo " LNA gain:   $LNA_GAIN dB"
 echo " VGA gain:   $VGA_GAIN dB"
 echo " RF amp:     $([ "$AMP" -eq 1 ] && echo "ON" || echo "OFF")"
 echo " Polarity:   $([ "$INVERT" -eq 1 ] && echo "INVERTED" || echo "NORMAL")"
+echo " Verbosity:  $([ "$VERBOSE" -eq 0 ] && echo "normal" || echo "-$(printf 'v%.0s' $(seq 1 $VERBOSE)) (multimon-ng -v $VERBOSE)")"
 echo "========================================"
 echo ""
 echo "[*] Starting capture... $(date)"
@@ -131,7 +143,7 @@ cleanup() {
 trap cleanup EXIT
 
 # Redirect hackrf stderr based on verbosity
-if [ "$VERBOSE" -eq 1 ]; then
+if [ "$VERBOSE" -ge 1 ]; then
     HACKRF_STDERR="/dev/stderr"
     DEMOD_STDERR="/dev/stderr"
 else
